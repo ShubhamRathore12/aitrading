@@ -219,3 +219,17 @@ def test_repair_source_fixes_double_escaped_code():
     assert static_check(A.repair_source(broken)) == []
     assert A.repair_source("```python\n" + good + "```") == good.strip()
     assert A.repair_source(good) == good.strip()
+
+
+def test_last_month_check_reported_but_does_not_decide_approval():
+    from engine.validate import check_last_month
+    bars = synthetic(days=400, seed=3)
+    s = load_strategy("orb_nifty_v1")
+    c = check_last_month(s, bars, CostModel(), GateConfig())
+    assert c.name == "last_month" and c.data["days"] == 30
+    assert c.data["end"] == str(bars.index[-1].date())
+    assert c.data["metrics"]["trades"] <= 23  # one trade a day at most
+    res = validate("orb_nifty_v1", s, bars)
+    assert res.last_month is not None and "last_month" in res.summary()
+    assert res.approved == all(x.passed for x in res.checks)  # gate unchanged by last-month result
+    assert "LAST 1 MONTH:" in res.format()

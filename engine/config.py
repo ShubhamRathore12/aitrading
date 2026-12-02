@@ -62,6 +62,12 @@ class GateConfig:
     lookahead_cuts: int = 40
     require_beats_parent: bool = True
     seed: int = 7
+    # "Last 1 month" health check. Reported next to the gate, never instead of it:
+    # one month of one-trade-a-day data is ~20 trades, too few to prove an edge alone.
+    recent_days: int = 30
+    recent_min_trades: int = 10
+    recent_min_expectancy_r: float = 0.0
+    recent_min_profit_factor: float = 1.1
 
 
 @dataclass(frozen=True)

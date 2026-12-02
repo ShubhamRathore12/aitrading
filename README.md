@@ -20,13 +20,27 @@ cp .env.example .env                # then add GROQ_API_KEY (free) or ANTHROPIC_
 .venv/bin/python -m engine fetch    # ~2-3 years of hourly ^NSEI bars, cached in data/raw
 ```
 
+## Dashboard (React + 3D)
+
+```bash
+cd web && npm install && npm run build && cd ..   # once, and after UI changes
+.venv/bin/python -m engine ui                      # http://127.0.0.1:8050
+```
+
+The Python server serves the built React app from `web/dist` plus the JSON API, and runs jobs
+(Run & check, AI research, validate, paper) when you press the buttons. To work on the UI with
+live reload, keep `python -m engine ui --no-browser` running and start `cd web && npm run dev`
+(http://localhost:5173, API calls are proxied). Without a build, `ui` falls back to the simple
+page, which is also always available at `/classic`.
+
 ## Commands
 
 | Command | What it does |
 |---|---|
 | `python -m engine backtest orb_nifty_v1` | Full-history backtest; trades saved to `data/trades.db` |
 | `python -m engine evaluate orb_nifty_v1` | In-sample report with weak spots (all the agents ever see) |
-| `python -m engine validate orb_nifty_v1` | Run the gate, record APPROVED / REJECTED |
+| `python -m engine validate orb_nifty_v1` | Run the gate, record APPROVED / REJECTED, plus a "last 1 month" result (`--days 60` to change the window) |
+| `python -m engine month` | Last-month results for every version side by side. Pass = 10+ trades, positive average, profit factor ≥ 1.1. Informational: it does not approve a version on its own |
 | `python -m engine research -n 3` | 3 improvement iterations with Claude (each one costs API usage) |
 | `python -m engine status` | Version tree with verdicts and failed checks |
 | `python -m engine paper start|run|promote VERSION` | Paper trading for approved versions |

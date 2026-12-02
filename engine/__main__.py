@@ -4,6 +4,8 @@
   backtest  VERSION           full-history backtest, trades saved to trade memory
   evaluate  VERSION           in-sample report with weak spots (what the agents see)
   validate  VERSION           run the independent gate and record the verdict
+                              (also reports a "last 1 month" check; --days changes the window)
+  month     [--days 30]       last-month results for every version, side by side
   research  [--from VERSION] [-n N]   run N self-improvement iterations with Claude
   paper start|run|promote VERSION
   status                      version tree
@@ -64,8 +66,13 @@ def main(argv=None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     f = sub.add_parser("fetch")
     f.add_argument("--period", default="730d")
-    for name in ("backtest", "evaluate", "validate"):
+    for name in ("backtest", "evaluate"):
         sub.add_parser(name).add_argument("version")
+    v = sub.add_parser("validate")
+    v.add_argument("version")
+    v.add_argument("--days", type=int, default=None, help="window for the last-month check (default 30)")
+    mo = sub.add_parser("month")
+    mo.add_argument("--days", type=int, default=None)
     r = sub.add_parser("research")
     r.add_argument("--from", dest="parent", default=None)
     r.add_argument("-n", "--iterations", type=int, default=1)
@@ -82,6 +89,9 @@ def main(argv=None) -> int:
     settings = Settings()
     if args.symbol:
         settings.symbol = args.symbol
+    if getattr(args, "days", None):
+        from dataclasses import replace
+        settings.gate = replace(settings.gate, recent_days=max(5, args.days))
 
     if args.cmd == "fetch":
         bars = data.fetch(settings.symbol, settings.interval, args.period)
@@ -120,6 +130,16 @@ def main(argv=None) -> int:
         rep = report(res.trades, res.n_days)
         print(format_report(rep, f"{args.version} in-sample (to {is_end})"))
         print("\nMAE/MFE:", json.dumps(rep["mae_mfe"], default=str))
+        return 0
+
+    if args.cmd == "month":
+        from .validate import check_last_month
+        names = sorted(registry.load()["versions"], key=lambda n: (n.rsplit("_v", 1)[0], int(n.rsplit("_v", 1)[-1]) if n.rsplit("_v", 1)[-1].isdigit() else 0))
+        print(f"Last {settings.gate.recent_days} days (pass = {settings.gate.recent_min_trades}+ trades, "
+              f"avg > {settings.gate.recent_min_expectancy_r:g}R, PF >= {settings.gate.recent_min_profit_factor:g})")
+        for n in names:
+            c = check_last_month(load_strategy(n), bars, settings.costs, settings.gate)
+            print(f"  {'PASS' if c.passed else 'FAIL'}  {n:<14} {c.detail}")
         return 0
 
     if args.cmd == "validate":

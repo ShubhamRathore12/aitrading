@@ -8,6 +8,10 @@ A candidate is APPROVED only if every check passes:
   cost_stress      still profitable out-of-sample with costs and slippage doubled
   monte_carlo      bootstrapped trade sequences keep drawdown and loss probability in bounds
   beats_parent     out-of-sample expectancy at least matches the version it replaces
+
+Separately, every validation also reports a "last 1 month" check (recent_*
+settings in GateConfig). It shows whether the strategy is working right now,
+but does not decide approval: ~20 trades cannot tell skill from luck.
 """
 from __future__ import annotations
 
@@ -34,6 +38,22 @@ class Check:
     data: Dict[str, Any] = field(default_factory=dict)
 
 
+def _compact(c: Check) -> Dict[str, Any]:
+    """Small, JSON-friendly slice of a check's data, kept in the registry for the dashboard."""
+    d = c.data or {}
+    if c.name == "walk_forward" and d.get("windows"):
+        return {"windows": [{k: w[k] for k in ("train", "test", "trades", "expectancy_r", "passed")}
+                            for w in d["windows"]]}
+    if c.name == "monte_carlo" and d.get("fan"):
+        step = max(1, len(d["fan"][0]) // 80)
+        return {"fan": [[round(float(x), 2) for x in row[::step]] for row in d["fan"]]}
+    if c.name == "last_month":
+        return d
+    if c.name == "param_stability" and d.get("neighbours"):
+        return {"base": d.get("base"), "neighbours": d["neighbours"]}
+    return {}
+
+
 @dataclass
 class ValidationResult:
     version: str
@@ -41,11 +61,17 @@ class ValidationResult:
     checks: List[Check]
     is_end: Any
     oos_start: Any
+    last_month: Optional[Check] = None
 
     def summary(self) -> Dict[str, Any]:
-        return {"version": self.version, "approved": self.approved,
-                "is_end": str(self.is_end), "oos_start": str(self.oos_start),
-                "checks": [{k: v for k, v in asdict(c).items() if k != "data"} for c in self.checks]}
+        out = {"version": self.version, "approved": self.approved,
+               "is_end": str(self.is_end), "oos_start": str(self.oos_start),
+               "checks": [{**{k: v for k, v in asdict(c).items() if k != "data"}, "data": _compact(c)}
+                          for c in self.checks]}
+        if self.last_month is not None:
+            c = self.last_month
+            out["last_month"] = {"name": c.name, "passed": c.passed, "detail": c.detail, "data": _compact(c)}
+        return out
 
     def failed(self) -> List[str]:
         return [c.name for c in self.checks if not c.passed]
@@ -54,6 +80,9 @@ class ValidationResult:
         lines = [f"CANDIDATE: {self.version}"]
         for c in self.checks:
             lines.append(f"  {'PASS' if c.passed else 'FAIL'}  {c.name:<16} {c.detail}")
+        if self.last_month is not None:
+            c = self.last_month
+            lines.append(f"LAST 1 MONTH: {'PASSED' if c.passed else 'FAILED'}  {c.detail}")
         lines.append(f"FINAL STATUS: {'APPROVED' if self.approved else 'REJECTED'}")
         return "\n".join(lines)
 
@@ -171,6 +200,32 @@ def check_monte_carlo(strategy, bars, costs, gate) -> Check:
                  {"fan": fan.tolist()})
 
 
+def check_last_month(strategy, bars, costs, gate) -> Check:
+    """How the strategy did over the most recent `recent_days` calendar days."""
+    if not len(bars):
+        return Check("last_month", False, "no data")
+    end = bars.index[-1]
+    start = (end - pd.Timedelta(days=gate.recent_days)).date()
+    res = run_backtest(bars, strategy, costs=costs, start=start)
+    m = metrics(res.trades, res.n_days)
+    ok = (m["trades"] >= gate.recent_min_trades and m["expectancy_r"] > gate.recent_min_expectancy_r
+          and m["profit_factor"] >= gate.recent_min_profit_factor)
+    t = res.trades
+    curve = []
+    if len(t):
+        day = t["exit_time"].astype(str).str[:10]
+        daily = t.groupby(day)["r"].sum().cumsum()
+        curve = [[d, round(float(x), 3)] for d, x in daily.items()]
+    why = (f"{m['trades']} trades {start}..{end.date()}, {m['expectancy_r']:+.3f}R avg, "
+           f"PF {m['profit_factor']:.2f}, total {m['total_r']:+.2f}R")
+    if m["trades"] < gate.recent_min_trades:
+        why += f" (needs {gate.recent_min_trades}+ trades)"
+    keep = ("trades", "expectancy_r", "total_r", "win_rate", "profit_factor", "max_dd_r")
+    return Check("last_month", bool(ok), why,
+                 {"start": str(start), "end": str(end.date()), "days": gate.recent_days,
+                  "metrics": {k: round(float(m[k]), 4) for k in keep}, "curve": curve})
+
+
 def validate(version: str, strategy: StrategyBase, bars: pd.DataFrame,
              costs: CostModel = CostModel(), gate: GateConfig = GateConfig(),
              parent: Optional[StrategyBase] = None) -> ValidationResult:
@@ -183,6 +238,7 @@ def validate(version: str, strategy: StrategyBase, bars: pd.DataFrame,
     checks.append(Check("lookahead", ok, why))
     if not ok:
         return ValidationResult(version, False, checks, is_end, oos_start)
+    recent = check_last_month(strategy, bars, costs, gate)
 
     checks.append(check_out_of_sample(strategy, bars, costs, gate, oos_start))
     checks.append(check_walk_forward(strategy, bars, costs, gate))
@@ -194,4 +250,4 @@ def validate(version: str, strategy: StrategyBase, bars: pd.DataFrame,
         theirs = metrics(run_backtest(bars, parent, costs=costs, start=oos_start).trades)["expectancy_r"]
         checks.append(Check("beats_parent", mine >= theirs,
                             f"{mine:+.3f}R vs parent {theirs:+.3f}R out-of-sample"))
-    return ValidationResult(version, all(c.passed for c in checks), checks, is_end, oos_start)
+    return ValidationResult(version, all(c.passed for c in checks), checks, is_end, oos_start, recent)

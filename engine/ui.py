@@ -24,6 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
+import numpy as np
 import pandas as pd
 
 from . import data, registry
@@ -60,6 +61,8 @@ _job: dict = {"id": 0, "action": None, "running": False, "lines": [], "rc": None
 
 
 def _track(line: str) -> None:
+    if line.startswith("LAST 1 MONTH:"):
+        _job["month"] = {"passed": "PASSED" in line.split()[3], "detail": line.split(None, 4)[-1]}
     for marker, stage in STAGE_MARKERS:
         if marker in line and (not _job["stages"] or _job["stages"][-1] != stage):
             _job["stages"].append(stage)
@@ -75,7 +78,7 @@ def _start_job(action: str, version: str, symbol_args) -> dict:
             raise RuntimeError(f"a job is already running ({_job['action']})")
         steps = [[a.replace("{v}", version) for a in step] for step in ACTIONS[action]]
         _job.update(id=_job["id"] + 1, action=action, running=True, lines=[], rc=None,
-                    started=time.time(), ended=None, stages=[], verdict=None, version=version)
+                    started=time.time(), ended=None, stages=[], verdict=None, month=None, version=version)
         job_id = _job["id"]
 
     def work():
@@ -115,7 +118,7 @@ def _job_status(since: int = 0) -> dict:
     return {"id": _job["id"], "action": _job["action"], "running": _job["running"], "rc": _job["rc"],
             "elapsed": round((_job["ended"] or time.time()) - _job["started"], 1) if _job["started"] else 0,
             "total": len(_job["lines"]), "lines": _job["lines"][since:],
-            "stages": _job["stages"], "verdict": _job.get("verdict"), "version": _job.get("version")}
+            "stages": _job["stages"], "verdict": _job.get("verdict"), "month": _job.get("month"), "version": _job.get("version")}
 
 
 def _latest_ticket():
@@ -190,7 +193,101 @@ def _versions(settings: Settings):
         out.append({"version": name, "parent": e.get("parent"), "status": e.get("status"),
                     "created": e.get("created"),
                     "title": (e.get("hypothesis") or {}).get("title") or ("baseline" if not e.get("parent") else ""),
-                    "failed": v.get("failed", []), "checks": v.get("checks", [])})
+                    "failed": v.get("failed", []), "checks": v.get("checks", []),
+                    "last_month": v.get("last_month")})
+    return out
+
+
+def _daily_curve(t: pd.DataFrame) -> pd.Series:
+    if not len(t):
+        return pd.Series(dtype=float)
+    day = pd.to_datetime(t["exit_time"]).dt.strftime("%Y-%m-%d")
+    return t.groupby(day)["r"].sum().cumsum()
+
+
+def _analytics(t: pd.DataFrame, bars: pd.DataFrame, parent, settings: Settings, is_end) -> dict:
+    """Chart data for the React dashboard, all computed from real trades."""
+    out: dict = {}
+    if not len(t):
+        return out
+    r = t["r"].to_numpy(float)
+    # equity per day vs parent, with drawdown
+    mine = _daily_curve(t)
+    cmp = {"dates": list(mine.index), "mine": [round(x, 3) for x in mine]}
+    if parent:
+        pt = run_backtest(bars, load_strategy(parent), costs=settings.costs, symbol=settings.symbol).trades
+        pc = _daily_curve(pt)
+        dates = sorted(set(mine.index) | set(pc.index))
+        cmp = {"dates": dates, "mine": [round(x, 3) for x in mine.reindex(dates).ffill().fillna(0)],
+               "parent": [round(x, 3) for x in pc.reindex(dates).ffill().fillna(0)]}
+        out["parent_metrics"] = metrics(pt, 0)
+        pmask = pd.to_datetime(pt["entry_time"]).dt.strftime("%Y-%m-%d") > str(is_end)
+        out["parent_metrics_oos"] = metrics(pt[pmask], 0)
+    m = np.array(cmp["mine"], float)
+    cmp["drawdown"] = [round(x, 3) for x in (m - np.maximum.accumulate(np.maximum(m, 0)))]
+    out["compare"] = cmp
+    # Monte Carlo: reshuffle trade order (bootstrap) 120 times
+    rng = np.random.default_rng(7)
+    sims = np.cumsum(rng.choice(r, size=(120, len(r)), replace=True), axis=1)
+    step = max(1, len(r) // 100)
+    out["mc"] = {"paths": np.round(sims[:, ::step], 2).tolist(),
+                 "median": np.round(np.median(sims, axis=0)[::step], 2).tolist(),
+                 "actual": np.round(np.cumsum(r)[::step], 2).tolist(), "n": len(r)}
+    # outcome histogram and MAE/MFE scatter
+    edges = np.arange(-2.5, 5.01, 0.5)
+    hist, _ = np.histogram(np.clip(r, -2.49, 4.99), bins=edges)
+    out["hist"] = {"edges": edges.tolist(), "counts": hist.tolist()}
+    sc = t.tail(600)
+    out["scatter"] = [{"mae": round(-float(a), 3), "mfe": round(float(b), 3), "exit": e, "r": round(float(x), 3)}
+                      for a, b, e, x in zip(sc["mae_r"], sc["mfe_r"], sc["exit_reason"], sc["r"])]
+    # 3D trade map: time slice x entry slot -> count and average R
+    times = pd.to_datetime(t["entry_time"])
+    edges_t = pd.date_range(times.min(), times.max(), periods=13)
+    tb = np.clip(np.searchsorted(edges_t, times, side="right") - 1, 0, 11)
+    slots = sorted(t["session"].astype(str).unique())
+    cells = []
+    for (b, sl), g in t.assign(_tb=tb, _sl=t["session"].astype(str)).groupby(["_tb", "_sl"]):
+        cells.append({"t": int(b), "s": slots.index(sl), "n": int(len(g)), "r": round(float(g["r"].mean()), 3)})
+    out["tensor"] = {"slots": slots, "times": [str(x)[:7] for x in edges_t[:-1]], "cells": cells}
+    last = t.iloc[-1].to_dict()
+    out["record"] = {k: (str(v) if not isinstance(v, (int, float, str, list, type(None))) else
+                         (round(v, 3) if isinstance(v, float) else v)) for k, v in last.items()}
+    return out
+
+
+_surface_cache: dict = {}
+
+
+def _surface(version: str, settings: Settings) -> dict:
+    """Expectancy over a grid of the strategy's first two tunable settings (full history)."""
+    s = load_strategy(version)
+    keys = [k for k, v in (s.param_grid or {}).items() if len(v) >= 2][:2]
+    if len(keys) < 2:
+        return {"error": "this strategy has fewer than two tunable settings"}
+    cache = data._cache_path(settings.symbol, settings.interval)
+    key = (version, cache.stat().st_mtime if cache.exists() else 0)
+    if key in _surface_cache:
+        return _surface_cache[key]
+
+    def span(vals):
+        lo, hi = min(vals), max(vals)
+        if all(isinstance(x, int) for x in vals):
+            return list(range(max(1, lo - 2), hi + 3))[:9]
+        return [round(float(x), 3) for x in np.linspace(lo * 0.5, hi * 1.5, 9)]
+
+    xs, ys = span(s.param_grid[keys[0]]), span(s.param_grid[keys[1]])
+    bars = data.load(settings.symbol, settings.interval)
+    base = s.params()
+    z = []
+    for y in ys:
+        row = []
+        for x in xs:
+            res = run_backtest(bars, s, dict(base, **{keys[0]: x, keys[1]: y}), settings.costs)
+            row.append(round(float(res.trades["r"].mean()), 4) if len(res.trades) else None)
+        z.append(row)
+    out = _clean({"x_key": keys[0], "y_key": keys[1], "xs": xs, "ys": ys, "z": z,
+                  "base": {keys[0]: base.get(keys[0]), keys[1]: base.get(keys[1])}})
+    _surface_cache[key] = out
     return out
 
 
@@ -230,7 +327,9 @@ def _detail(version: str, settings: Settings):
     cols = ["entry_time", "direction", "entry_price", "exit_price", "exit_reason", "regime", "r", "mae_r", "mfe_r"]
     trades = [{c: (str(r[c])[:16].replace("T", " ") if "time" in c else (round(r[c], 3) if isinstance(r[c], float) else r[c]))
                for c in cols} for _, r in t.tail(300).iloc[::-1].iterrows()]
+    extra = _analytics(t, bars, parent, settings, is_end)
     out = _clean({
+        **extra,
         "version": version, "status": entry.get("status"), "parent": parent,
         "symbol": settings.symbol, "start": str(res.start), "end": str(res.end), "is_end": str(is_end),
         "metrics_all": metrics(t, res.n_days),
@@ -258,9 +357,45 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b)
 
+    def _host_ok(self) -> bool:
+        # blocks DNS-rebinding: only answer requests addressed to this machine
+        host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]")
+        return host in ("127.0.0.1", "localhost", "::1")
+
+    def _static(self, path: str) -> bool:
+        if not WEB_DIST.is_dir():
+            return False
+        rel = path.lstrip("/") or "index.html"
+        f = (WEB_DIST / rel).resolve()
+        if not str(f).startswith(str(WEB_DIST.resolve())) or not f.is_file():
+            f = WEB_DIST / "index.html"
+        ctype = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml",
+                 ".woff2": "font/woff2", ".woff": "font/woff", ".png": "image/png", ".json": "application/json",
+                 ".ico": "image/x-icon"}.get(f.suffix, "application/octet-stream")
+        body = f.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", ctype + ("; charset=utf-8" if ctype.startswith("text") else ""))
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+        return True
+
     def do_GET(self):
         path = urlparse(self.path).path
+        if not self._host_ok():
+            return self._send(403, json.dumps({"error": "bad host"}))
         try:
+            if path == "/api/token":
+                return self._send(200, json.dumps({"token": TOKEN}))
+            if path.startswith("/api/surface/"):
+                v = unquote(path.rsplit("/", 1)[1])
+                if v not in registry.load()["versions"]:
+                    return self._send(404, json.dumps({"error": f"unknown version {v}"}))
+                return self._send(200, json.dumps(_surface(v, self.settings)))
+            if path == "/classic":
+                return self._send(200, PAGE_PATH.read_text().replace("__TOKEN__", TOKEN), "text/html")
+            if not path.startswith("/api/") and self._static(path):
+                return
             if path == "/":
                 return self._send(200, PAGE_PATH.read_text().replace("__TOKEN__", TOKEN), "text/html")
             if path == "/api/overview":
@@ -281,6 +416,8 @@ class _Handler(BaseHTTPRequestHandler):
             return self._send(500, json.dumps({"error": f"{type(e).__name__}: {e}"}))
 
     def do_POST(self):
+        if not self._host_ok():
+            return self._send(403, json.dumps({"error": "bad host"}))
         if urlparse(self.path).path != "/api/run":
             return self._send(404, json.dumps({"error": "not found"}))
         if not secrets.compare_digest(self.headers.get("X-Token", ""), TOKEN):
@@ -318,3 +455,4 @@ def serve(settings: Settings, port: int = 8050, open_browser: bool = True) -> in
 
 
 PAGE_PATH = Path(__file__).with_name("ui_page.html")
+WEB_DIST = ROOT / "web" / "dist"
