@@ -1,0 +1,363 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Trading Engine</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+:root{--bg:#f6f5f1;--panel:#fff;--ink:#1d1d1b;--muted:#68675f;--line:#e2e0da;--good:#1f8a4c;--bad:#c2410c;--warn:#a16207;
+ --accent:#2f5fd0;--chip:#eeede7;--code:#f2f1ec;--glow:rgba(47,95,208,.25)}
+@media (prefers-color-scheme:dark){:root{--bg:#131312;--panel:#1c1c1a;--ink:#ecebe6;--muted:#9c9b94;--line:#2f2f2c;
+ --good:#4ec27e;--bad:#f08a5d;--warn:#e0b84f;--accent:#7da2ff;--chip:#292926;--code:#22221f;--glow:rgba(125,162,255,.3)}}
+*{box-sizing:border-box}html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:14.5px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+.page{max-width:1240px;margin:0 auto;padding:0 20px 60px}
+header{display:flex;gap:14px;align-items:center;flex-wrap:wrap;padding:18px 0 6px}
+header h1{font-size:20px;margin:0}header .sub{color:var(--muted);font-size:13px}
+.navl{margin-left:auto;display:flex;gap:14px;font-size:13px}.navl a{color:var(--muted);text-decoration:none}.navl a:hover{color:var(--ink)}
+h2{font-size:17px;margin:28px 0 4px}.lead{color:var(--muted);margin:0 0 12px;max-width:820px}
+.box{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;margin:12px 0}
+.muted{color:var(--muted)}.ok{color:var(--good)}.no{color:var(--bad)}.err{color:var(--bad)}
+.pill{display:inline-block;font-size:11.5px;padding:1px 8px;border-radius:99px;background:var(--chip);color:var(--muted);font-weight:500;vertical-align:middle}
+.pill.approved,.pill.paper,.pill.live_ready,.pill.good{background:color-mix(in srgb,var(--good) 18%,transparent);color:var(--good)}
+.pill.rejected,.pill.bad{background:color-mix(in srgb,var(--bad) 16%,transparent);color:var(--bad)}
+.btn{font:inherit;font-size:13.5px;padding:8px 14px;border-radius:9px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+.btn:hover:not(:disabled){border-color:var(--accent)}.btn:disabled{opacity:.45;cursor:default}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+abbr{text-decoration:underline dotted;cursor:help}
+
+/* start here */
+.start{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+@media (max-width:820px){.start{grid-template-columns:1fr}}
+.step{display:flex;flex-direction:column;gap:8px}.step .n{width:26px;height:26px;border-radius:50%;background:var(--accent);color:#fff;display:grid;place-items:center;font-weight:700;font-size:13px}
+.step p{margin:0;color:var(--muted);font-size:13.5px}.step .btn{align-self:flex-start;margin-top:auto}
+
+/* pipeline */
+.flow{display:grid;grid-template-columns:repeat(4,1fr);gap:26px 30px;position:relative}
+@media (max-width:980px){.flow{grid-template-columns:repeat(2,1fr)}}
+@media (max-width:560px){.flow{grid-template-columns:1fr}}
+.stage{position:relative;background:var(--panel);border:1.5px solid var(--line);border-radius:12px;padding:12px 13px;cursor:pointer;transition:border-color .2s,box-shadow .2s,transform .2s;min-height:150px;display:flex;flex-direction:column;gap:4px}
+.stage:hover{border-color:var(--accent)}.stage.sel{border-color:var(--accent);box-shadow:0 0 0 3px var(--glow)}
+.stage .top{display:flex;align-items:center;gap:8px}.stage .num{font-size:11px;font-weight:700;color:var(--muted)}
+.stage .ic{font-size:20px}.stage h4{margin:0;font-size:14px}.stage .what{font-size:12.5px;color:var(--muted)}
+.stage .live{font-size:12.5px;margin-top:auto;padding-top:6px;border-top:1px dashed var(--line)}
+.stage .live b{font-variant-numeric:tabular-nums}
+.stage::after{content:"→";position:absolute;right:-24px;top:50%;transform:translateY(-50%);color:var(--muted);font-size:18px}
+.stage:nth-child(4n)::after,.stage:last-child::after{content:none}
+@media (max-width:980px){.stage:nth-child(4n)::after{content:"→"}.stage:nth-child(2n)::after{content:none}}
+@media (max-width:560px){.stage::after{content:"↓"!important;right:auto;left:50%;top:auto;bottom:-24px;transform:none}.stage:last-child::after{content:none!important}}
+.stage.active{border-color:var(--accent);animation:pulse 1.2s ease-in-out infinite}
+.stage.done .num::after{content:" ✓";color:var(--good)}
+@keyframes pulse{0%,100%{box-shadow:0 0 0 0 var(--glow)}50%{box-shadow:0 0 0 7px var(--glow)}}
+.subs{display:flex;gap:4px;flex-wrap:wrap;margin-top:2px}.subs span{font-size:11px;padding:1px 6px;border-radius:6px;background:var(--chip);color:var(--muted)}
+.subs span.active{background:var(--accent);color:#fff}.subs span.done{color:var(--good)}
+.dots{display:flex;gap:4px;flex-wrap:wrap}.dots i{width:12px;height:12px;border-radius:3px;background:var(--chip)}
+.dots i.p{background:var(--good)}.dots i.f{background:var(--bad)}
+.loop{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:14px;font-size:13px;color:var(--muted)}
+.banner{display:flex;gap:10px;align-items:center;background:color-mix(in srgb,var(--accent) 9%,var(--panel));border:1px solid color-mix(in srgb,var(--accent) 30%,var(--line));border-radius:10px;padding:10px 14px;margin-top:14px;font-size:13.5px}
+.explain{display:grid;grid-template-columns:1.2fr 1fr;gap:18px}
+@media (max-width:820px){.explain{grid-template-columns:1fr}}
+.explain h3{margin:0 0 6px;font-size:15px}.explain p{margin:0 0 8px}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:13.5px}.kv dt{color:var(--muted)}.kv dd{margin:0}
+
+/* job panel */
+#run{display:none;position:sticky;top:8px;z-index:5;box-shadow:0 6px 24px rgba(0,0,0,.08)}#run.show{display:block}
+#run .hd{display:flex;gap:10px;align-items:center;flex-wrap:wrap}#run .hd b{font-size:14.5px}
+#run .now{flex:1;min-width:200px}
+#log{max-height:240px;white-space:pre-wrap;margin-top:8px}
+.spin{display:inline-block;width:11px;height:11px;border:2px solid var(--muted);border-top-color:transparent;border-radius:50%;animation:sp 1s linear infinite;vertical-align:-1px}
+@keyframes sp{to{transform:rotate(360deg)}}
+.prog{height:4px;background:var(--chip);border-radius:4px;overflow:hidden;margin-top:10px}.prog i{display:block;height:100%;background:var(--accent);transition:width .4s}
+
+/* versions */
+.vwrap{display:grid;grid-template-columns:270px 1fr;gap:14px;align-items:start}
+@media (max-width:860px){.vwrap{grid-template-columns:1fr}}
+.vlist{padding:8px}
+.v{padding:9px 10px;border-radius:9px;cursor:pointer;margin-bottom:3px;border:1px solid transparent;position:relative}
+.v:hover{background:var(--chip)}.v.sel{background:var(--bg);border-color:var(--line)}
+.v b{font-weight:600}.v small{display:block;color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.v .indent{display:inline-block;color:var(--muted)}
+.verdict{font-size:15px;padding:12px 14px;border-radius:10px;border-left:4px solid var(--bad);background:color-mix(in srgb,var(--bad) 7%,var(--panel));margin:10px 0}
+.verdict.good{border-left-color:var(--good);background:color-mix(in srgb,var(--good) 8%,var(--panel))}
+.verdict p{margin:4px 0 0;font-size:13.5px;color:var(--muted)}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:12px 0}
+.card{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.card .k{color:var(--muted);font-size:12px}.card .n{font-size:21px;font-weight:650;font-variant-numeric:tabular-nums}.card .s{color:var(--muted);font-size:12px}
+.check{display:grid;grid-template-columns:22px 210px 1fr;gap:8px;padding:8px 0;border-top:1px solid var(--line);align-items:start}
+.check:first-of-type{border-top:0}.check .m{font-weight:700;font-size:15px}.check .nm{font-weight:550}.check .nm small{display:block;font-weight:400;color:var(--muted);font-size:11.5px;font-family:ui-monospace,Menlo,monospace}
+.check .d{font-size:13px}.check .d .why{color:var(--muted);display:block;font-size:12.5px}
+@media (max-width:600px){.check{grid-template-columns:22px 1fr}.check .d{grid-column:2}}
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--line);margin-top:14px;flex-wrap:wrap}
+.tabs button{background:none;border:0;padding:8px 12px;color:var(--muted);cursor:pointer;font:inherit;border-bottom:2px solid transparent}
+.tabs button.on{color:var(--ink);border-bottom-color:var(--accent)}
+.story{display:grid;gap:10px}.story .s{display:grid;grid-template-columns:34px 1fr;gap:10px}.story .s .ic{font-size:20px}
+.story .s b{display:block}.story .s span{color:var(--muted);font-size:13.5px}
+pre{background:var(--code);padding:12px;border-radius:8px;overflow:auto;font:12px/1.5 ui-monospace,Menlo,monospace;margin:0}
+.add{color:var(--good)}.del{color:var(--bad)}.hunk{color:var(--accent)}
+table{border-collapse:collapse;width:100%;font-size:12.5px;font-variant-numeric:tabular-nums}
+th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}th{color:var(--muted);font-weight:500;position:sticky;top:0;background:var(--panel)}
+td:nth-child(-n+2),th:nth-child(-n+2),td:nth-child(5),th:nth-child(5){text-align:left}
+.tablewrap{overflow:auto;max-height:460px}
+canvas{max-height:300px}
+.gloss{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px 22px}.gloss div b{display:block}.gloss div span{color:var(--muted);font-size:13.5px}
+details summary{cursor:pointer;color:var(--muted);font-size:13px}
+</style></head><body><div class="page">
+
+<header><h1>📊 Self-improving trading engine</h1><span class="sub" id="sub">loading…</span>
+ <nav class="navl"><a href="#how">How it works</a><a href="#versions">Versions</a><a href="#glossary">Glossary</a></nav></header>
+
+<div id="run" class="box"><div class="hd"><b id="runtitle"></b><span class="now" id="runnow"></span><span id="runstate" class="muted"></span><button class="btn" id="hide">Hide</button></div>
+ <div class="prog"><i id="progbar" style="width:0"></i></div>
+ <details style="margin-top:8px"><summary>Show technical log</summary><pre id="log"></pre></details></div>
+
+<section>
+ <h2>Start here</h2>
+ <p class="lead">This app builds a trading strategy for the NIFTY 50 index, then lets AI try to improve it. Every idea the AI has must pass strict computer tests before it's trusted. No real money is involved.</p>
+ <div class="start">
+  <div class="box step"><div class="n">1</div><b>Test the current strategy</b><p>Downloads today's prices, replays the strategy over 3 years and runs all the safety checks. Takes about 5 seconds. Watch the diagram below light up.</p><button class="btn primary" data-a="check">▶ Run &amp; check</button></div>
+  <div class="box step"><div class="n">2</div><b>Let the AI improve it</b><p>The AI team studies where the strategy loses money, proposes one fix and writes a new version. Takes 2–4 minutes and uses your free Groq quota.</p><button class="btn" data-a="research">✨ Let AI improve it</button></div>
+  <div class="box step"><div class="n">3</div><b>Read the verdict</b><p>Scroll to <a href="#versions">Versions</a>. Each one says in plain words whether it made money on data the AI never saw, and which tests it passed or failed. Rejected is normal: that's the system protecting you.</p><a class="btn" href="#versions" style="text-decoration:none">See versions ↓</a></div>
+ </div>
+</section>
+
+<section id="how">
+ <h2>How it works</h2>
+ <p class="lead">Each box is one step. The numbers inside are live from your data. Click a box to learn what it does.</p>
+ <div class="box">
+  <div class="flow" id="flow"></div>
+  <div class="loop">↺ <span><b>Rejected?</b> The AI starts again from step 4 with the next weak spot, and remembers which tests its earlier ideas failed.</span></div>
+  <div class="banner">🔒 <span><b>The AI never grades its own work.</b> It only sees the first 60% of history. The last 40% is locked away and used only by the computer tests in step 6.</span></div>
+ </div>
+ <div class="box" id="explain"></div>
+</section>
+
+<section id="versions">
+ <h2>Strategy versions</h2>
+ <p class="lead">v1 is the hand-written starting strategy. Every later version is one AI idea built on top of its parent. Click one to see how it did.</p>
+ <div class="vwrap"><div class="box vlist" id="nav"></div><div class="box" id="main" style="margin-top:12px"><p class="muted">Pick a version.</p></div></div>
+</section>
+
+<section id="glossary">
+ <h2>Glossary</h2>
+ <div class="box gloss" id="gl"></div>
+</section>
+</div>
+
+<script>
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const fmt=(x,d=3)=>x==null?'–':(typeof x==='number'?x.toFixed(d):x), pct=x=>x==null?'–':(x*100).toFixed(0)+'%';
+const sgn=(x,d=2)=>x==null?'–':(x>0?'+':'')+x.toFixed(d);
+const rupee=x=>(x<0?'−':'+')+'₹'+Math.abs(Math.round(x)).toLocaleString('en-IN');
+const TOKEN='__TOKEN__', RISK=1000;
+let chart=null, cur=null, seen=0, polling=false, ov={}, sel='data', job=null, VS=[];
+
+const GLOSS={
+ 'R':'The amount you risk on one trade (the distance to your stop-loss). +1R means you won what you risked; −1R means you lost it. Using R lets us compare trades of any size.',
+ 'Average R per trade':'Also called expectancy. The average result per trade, in R. Above 0 means the strategy makes money over time; below 0 means it loses.',
+ 'Stop-loss':'A price where the trade is closed automatically if the market goes against you, to limit the loss to 1R.',
+ 'Target':'A price where the trade is closed to take profit. The baseline uses 2R: aim to win twice what you risk.',
+ 'Win rate':'Share of trades that made money. A strategy can win less than half the time and still profit if winners are bigger than losers.',
+ 'Profit factor (PF)':'Total money won ÷ total money lost. Above 1 makes money. 1.1 or more is the minimum here.',
+ 'Drawdown':'The biggest fall from a high point to a later low point. It shows the worst losing stretch you would have had to sit through.',
+ 'In-sample':'The first 60% of history. The AI is allowed to study it to find weak spots.',
+ 'Out-of-sample':'The last 40% of history. The AI never sees it. It is the honest test: did the idea work on data it was not built from?',
+ 'Backtest':'Replaying the strategy rules on past prices, candle by candle, as if trading live, including brokerage and slippage.',
+ 'Slippage':'Getting a slightly worse price than expected when the order fills. The engine charges it on every trade.',
+ 'Look-ahead bias':'Cheating by accident: using a price that would not have been known yet at the time of the trade. Step 6 tests for it.',
+ 'Paper trading':'Running an approved strategy on new, live prices with pretend money, to confirm it still works before any real money.',
+ 'Opening-range breakout':'The baseline strategy. Mark the high and low of the first hour (09:15–10:15). Buy if a later hour closes above the high; sell short if it closes below the low.',
+};
+
+const CHECKS={
+ lookahead:['No peeking at the future','Re-runs the strategy with history cut off at 40 points. If any trade changes when future prices are hidden, it was cheating.'],
+ out_of_sample:['Profits on unseen data','Needs 30+ trades and a profit factor of at least 1.1 on the last 40% of history, which the AI never saw.'],
+ walk_forward:['Works in different periods','Tunes on 120 days, tests on the next stretch, and slides forward 6 times. At least 4 of 6 stretches must make money.'],
+ param_stability:['Not fragile','Nudges each setting a little. Most of those nearby versions must also make money, or the result was luck.'],
+ cost_stress:['Survives double costs','Doubles brokerage and slippage. It must still make money.'],
+ monte_carlo:['Survives bad luck','Shuffles the order of trades 1,000 times. The worst losing stretch must stay under 15R, and the chance of ending at a loss under 10%.'],
+ beats_parent:['Better than its parent','Must do better than the version it was built from, on unseen data.'],
+};
+
+const STAGES=[
+ {k:'data',ic:'📈',t:'Market data',w:'Download real NIFTY 50 prices',
+  more:'Every hour of the trading day becomes one candle: the open, high, low and close price for that hour. The engine downloads these from Yahoo Finance, keeps them on your computer, and adds new ones each time you fetch. Candles still forming are left out.'},
+ {k:'backtest',ic:'🧪',t:'Strategy & backtest',w:'Replay the rules on past prices',
+  more:'The strategy is a fixed set of rules. The baseline (v1) marks the first hour\'s high and low. If a later hour closes above the high it buys; below the low it sells short. Each trade gets a stop-loss and a target at 2× the risk, and anything still open is closed at the end of the day. The backtest replays every day in history and charges brokerage and slippage.'},
+ {k:'memory',ic:'🗂️',t:'Trade memory',w:'Log every trade with its context',
+  more:'Every simulated trade is saved: when and why it entered, direction, time slot, how volatile the day was, how it exited, costs, and the result in R. It also records how far the trade went against you (MAE) and in your favour (MFE) before closing. This is the evidence the AI studies.'},
+ {k:'evaluate',ic:'🔍',t:'Find weak spots',w:'Where does it lose money?',
+  more:'The evaluator groups trades by direction, time of day, weekday, volatility and exit type, then ranks the groups that lose the most. It only uses the first 60% of history. The rest is locked away for step 6.'},
+ {k:'ai',ic:'🤖',t:'AI research team',w:'Four separate AI roles propose one fix',subs:['diagnose','hypothesize','code','review'],
+  more:'<b>Diagnose</b> reads the weak spots and names the main problem. <b>Hypothesize</b> proposes one testable change. <b>Code</b> writes a new strategy file. <b>Review</b> is a separate AI call that checks the code does only that one change and doesn\'t cheat. The computer also checks the code itself: only safe libraries allowed, and no use of future prices.'},
+ {k:'validate',ic:'🛡️',t:'Independent tests',w:'Computer-only, on data the AI never saw',
+  more:'Six tests written in plain code, with fixed pass marks the AI can\'t change. Click any version below to see each test in detail.'},
+ {k:'decision',ic:'⚖️',t:'Approve or reject',w:'Every test must pass',
+  more:'One failed test means rejected. This is strict on purpose: most trading ideas that look good on past data are luck, and these tests are designed to catch that.'},
+ {k:'paper',ic:'📝',t:'Paper → Live',w:'Pretend money first, then you decide',
+  more:'An approved version first trades new, live prices with pretend money. Only after enough paper trades (20+ trades over 20+ days, still profitable) can you mark it ready for live trading. No broker is connected, so nothing real happens automatically.'},
+];
+
+function friendlyWeak(w){
+ const v=w.value, f=w.field, m={direction:v==='long'?'Buy (long) trades':'Sell (short) trades',session:`Trades entered at ${v}`,
+  regime:`${String(v).replace('_vol','')} volatility days`,weekday:`Trades on ${v}`,exit_reason:{stop:'Trades that hit the stop-loss',target:'Trades that hit the target',eod:'Trades closed at end of day'}[v]||`Exit: ${v}`};
+ return m[f]||`${f} = ${v}`;
+}
+
+async function j(u){const r=await fetch(u);const b=await r.json();if(!r.ok)throw new Error(b.error||r.status);return b}
+
+function stageLive(k){
+ const d=ov.data||{}, m=ov.memory||{}, r=ov.research||{}, v=ov.validation, c=ov.counts||{};
+ switch(k){
+  case 'data': return d.error?`<span class="err">No data yet. Click Run &amp; check.</span>`:`<b>${(d.bars||0).toLocaleString()}</b> hourly candles<br><span class="muted">${esc(d.first)} → ${esc(d.last)}</span>`;
+  case 'backtest': {const l=m.last_run; return l?`Last run: <b>${esc(l.strategy)}</b><br><b>${l.trades}</b> trades · <b class="${l.expectancy_r>0?'ok':'no'}">${sgn(l.expectancy_r,3)}R</b> avg`:'<span class="muted">Not run yet</span>'}
+  case 'memory': return `<b>${(m.trades||0).toLocaleString()}</b> trades stored<br><span class="muted">each with ~30 details</span>`;
+  case 'evaluate': {const w=(r.weaknesses||[])[0]; return w?`Biggest leak:<br><b>${esc(friendlyWeak(w))}</b> <span class="no">${sgn(w.expectancy_r)}R</span>`:'<span class="muted">Runs during AI research</span>'}
+  case 'ai': return r.hypothesis?`Latest idea (${esc(r.version)}):<br><b>${esc(r.hypothesis.title)}</b>`:'<span class="muted">No AI round yet</span>';
+  case 'validate': return v?`<div class="dots">${v.checks.map(x=>`<i class="${x.passed?'p':'f'}" title="${esc((CHECKS[x.name]||[x.name])[0])}"></i>`).join('')}</div><span class="muted">${esc(v.version)}: ${v.checks.filter(x=>x.passed).length}/${v.checks.length} passed</span>`:'<span class="muted">Not tested yet</span>';
+  case 'decision': {const a=(c.approved||0)+(c.paper||0)+(c.live_ready||0); return `<b class="ok">${a}</b> approved · <b class="no">${c.rejected||0}</b> rejected${c.candidate?` · ${c.candidate} pending`:''}`}
+  case 'paper': return (ov.paper||[]).length?ov.paper.map(p=>`<b>${esc(p.version)}</b> ${esc(p.status)}`).join('<br>'):`<span class="muted">Nothing approved yet,<br>so nothing on paper</span>`;
+ }
+}
+
+function renderFlow(){
+ const st=job?.stages||[], last=st[st.length-1]||'', running=job?.running;
+ const base=s=>s.split(':')[0];
+ $('#flow').innerHTML=STAGES.map((s,i)=>{
+  const active=running&&base(last)===s.k, done=job&&st.some(x=>base(x)===s.k)&&!active;
+  const subs=s.subs?`<div class="subs">${s.subs.map(x=>{const a=running&&last==='ai:'+x, dn=st.includes('ai:'+x)&&!a;return `<span class="${a?'active':dn?'done':''}">${x}</span>`}).join('')}</div>`:'';
+  return `<div class="stage ${sel===s.k?'sel':''} ${active?'active':''} ${done?'done':''}" data-k="${s.k}">
+   <div class="top"><span class="ic">${s.ic}</span><span class="num">STEP ${i+1}</span></div>
+   <h4>${s.t}</h4><div class="what">${s.w}</div>${subs}<div class="live">${stageLive(s.k)}</div></div>`}).join('');
+ $$('.stage').forEach(el=>el.onclick=()=>{sel=el.dataset.k;renderFlow();renderExplain()});
+}
+
+function renderExplain(){
+ const s=STAGES.find(x=>x.k===sel), i=STAGES.indexOf(s), r=ov.research||{}, d=ov.data||{};
+ let now='';
+ if(sel==='data'&&!d.error) now=`<dl class="kv"><dt>Index</dt><dd>${esc(ov.symbol)} (NIFTY 50)</dd><dt>Candles</dt><dd>${d.bars} hourly, ${d.sessions} trading days</dd><dt>From → to</dt><dd>${esc(d.first)} → ${esc(d.last)}</dd><dt>AI may study</dt><dd>up to ${esc(d.is_end)} (60%)</dd><dt>Locked for tests</dt><dd>after ${esc(d.is_end)} (40%)</dd></dl>`;
+ if(sel==='evaluate'&&r.weaknesses) now=`<p class="muted">Biggest losing groups the AI was shown last time (for ${esc(r.parent)}):</p><dl class="kv">${r.weaknesses.map(w=>`<dt>${esc(friendlyWeak(w))}</dt><dd><span class="no">${sgn(w.expectancy_r)}R</span> avg over ${w.trades} trades, total <span class="no">${sgn(w.total_r,1)}R</span></dd>`).join('')}</dl>`;
+ if(sel==='ai'&&r.hypothesis) now=`<dl class="kv"><dt>Diagnose</dt><dd>${esc(r.diagnosis?.summary)}</dd><dt>Hypothesize</dt><dd><b>${esc(r.hypothesis.title)}</b>: ${esc(r.hypothesis.change)}</dd><dt>Code</dt><dd>wrote <b>${esc(r.version)}</b> <a href="#versions" onclick="show('${esc(r.version)}');setTab('diff')">see the change</a></dd><dt>Review</dt><dd>${r.review?(r.review.approved?'<span class="ok">approved the code</span>':'<span class="no">objected</span>'):'–'}</dd><dt>Result</dt><dd><span class="pill ${esc(r.outcome)}">${esc(r.outcome)}</span></dd><dt>AI model</dt><dd>${esc((r.models||[]).join(', '))}</dd></dl>`;
+ if(sel==='validate'&&ov.validation) now=`<p class="muted">Latest tested: <b>${esc(ov.validation.version)}</b></p>`+ov.validation.checks.map(c=>`<div class="check"><span class="m ${c.passed?'ok':'no'}">${c.passed?'✓':'✗'}</span><span class="nm">${esc((CHECKS[c.name]||[c.name])[0])}</span><span class="d">${esc(c.detail)}</span></div>`).join('');
+ if(sel==='backtest') now=`<p>Try it: pick a version below and press <b>▶ Run &amp; check</b>. The equity curve shows its running total of R over 3 years.</p>`;
+ if(sel==='decision'||sel==='paper'){const a=ov.approved||[]; now=a.length?`<p>Approved and ready for paper trading: ${a.map(v=>`<b>${esc(v)}</b>`).join(', ')}. Open it in Versions to start.</p>`:`<p>No version has passed every test yet. That is common: the baseline breakout strategy has no reliable edge on hourly NIFTY, and the tests correctly refuse small tweaks that only look better by chance.</p>`}
+ $('#explain').innerHTML=`<div class="explain"><div><h3>${s.ic} Step ${i+1}: ${s.t}</h3><p>${s.more}</p></div><div><h3>Right now</h3>${now||'<p class="muted">'+stageLive(sel)+'</p>'}</div></div>`;
+}
+
+// ---------- jobs ----------
+const JOBS={check:'Run & check',fetch:'Fetch data',validate:'Validate',research:'AI research',paper_start:'Start paper trading',paper_run:'Update paper trading'};
+const PLAN={check:['data','backtest','memory','validate','decision'],research:['evaluate','ai:diagnose','ai:hypothesize','ai:code','ai:review','validate','decision'],
+ validate:['validate','decision'],fetch:['data'],paper_start:['paper'],paper_run:['data','paper']};
+const NOW={data:'📈 Downloading the latest NIFTY prices…',backtest:'🧪 Replaying the strategy over 3 years of prices…',memory:'🗂️ Saving every trade to memory…',
+ evaluate:'🔍 Finding where the strategy loses money…','ai:diagnose':'🤖 AI is diagnosing the main problem…','ai:hypothesize':'🤖 AI is proposing one fix…',
+ 'ai:code':'🤖 AI is writing the new strategy code…','ai:review':'🤖 A separate AI is reviewing the code…',validate:'🛡️ Running the 6 independent tests on unseen data…',
+ decision:'⚖️ Verdict ready',paper:'📝 Paper trading…'};
+function busy(on){$$('[data-a]').forEach(b=>b.disabled=on)}
+async function run(action){
+ if(action==='research'&&!confirm('Let the AI try one improvement?\n\nIt calls your Groq API (free quota) and takes 2–4 minutes. You can watch each step light up.'))return;
+ const r=await fetch('/api/run',{method:'POST',headers:{'Content-Type':'application/json','X-Token':TOKEN},body:JSON.stringify({action,version:cur})});
+ const b=await r.json(); if(!r.ok){alert(b.error);return}
+ seen=0; $('#log').textContent=''; $('#run').classList.add('show');
+ $('#runtitle').textContent=JOBS[action]+(['check','validate','paper_start','paper_run'].includes(action)&&cur?' · '+cur:'');
+ document.getElementById('how').scrollIntoView({block:'start'}); poll();
+}
+async function poll(){
+ if(polling)return; polling=true; busy(true);
+ try{for(;;){
+  const s=await j('/api/job?since='+seen); seen=s.total; job=s;
+  if(s.lines.length){const log=$('#log');log.textContent+=s.lines.join('\n')+'\n';log.scrollTop=log.scrollHeight}
+  const last=s.stages[s.stages.length-1], plan=PLAN[s.action]||[], idx=Math.max(0,plan.indexOf(last));
+  $('#progbar').style.width=(s.running?Math.round(100*(idx+0.5)/plan.length):100)+'%';
+  if(s.running){$('#runnow').textContent=NOW[last]||'Starting…';$('#runstate').innerHTML=`<span class="spin"></span> ${Math.round(s.elapsed)}s`}
+  else{$('#runnow').innerHTML=s.rc!==0?'<span class="no">Something went wrong. Open the technical log below.</span>':
+    s.verdict?`Verdict for ${esc(s.version||'the new version')}: <span class="pill ${s.verdict}">${s.verdict.toUpperCase()}</span> <a href="#versions">see why ↓</a>`:'Finished.';
+   $('#runstate').innerHTML=s.rc===0?`<span class="ok">✓ done in ${Math.round(s.elapsed)}s</span>`:`<span class="no">✗ failed</span>`}
+  renderFlow();
+  if(!s.running)break; await new Promise(r=>setTimeout(r,1000));
+ }}finally{polling=false;busy(false)}
+ await refresh(); const vs=VS;
+ show(job.action==='research'&&job.rc===0&&vs.length?vs[vs.length-1].version:cur);
+}
+$('#hide').onclick=()=>$('#run').classList.remove('show');
+document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(b&&!b.disabled)run(b.dataset.a)});
+
+// ---------- versions ----------
+async function refresh(){
+ [ov,VS]=await Promise.all([j('/api/overview'),j('/api/versions')]);
+ const c=ov.counts||{}, ap=(c.approved||0)+(c.paper||0)+(c.live_ready||0);
+ $('#sub').textContent=`${ov.symbol} · ${VS.length} versions · ${ap} approved · data to ${(ov.data||{}).last||'–'}`;
+ const depth=v=>{let n=0,p=VS.find(x=>x.version===v)?.parent;while(p&&n<6){n++;p=VS.find(x=>x.version===p)?.parent}return n};
+ $('#nav').innerHTML=VS.map(v=>`<div class="v ${v.version===cur?'sel':''}" data-v="${esc(v.version)}"><b>${'<span class="indent">└ </span>'.repeat(Math.min(depth(v.version),1))}${esc(v.version)}</b> <span class="pill ${esc(v.status)}">${esc(v.status)}</span>
+  <small>${esc(v.title)}</small><small>${v.checks.length?`${v.checks.filter(c=>c.passed).length}/${v.checks.length} tests passed`:'not tested yet'}</small></div>`).join('');
+ $$('.v').forEach(el=>el.onclick=()=>show(el.dataset.v));
+ renderFlow(); renderExplain();
+}
+function card(k,n,s,cls='',tip=''){return `<div class="card"><div class="k">${tip?`<abbr title="${esc(GLOSS[tip])}">${k}</abbr>`:k}</div><div class="n ${cls}">${n}</div><div class="s">${s||''}</div></div>`}
+let tab='story';
+function setTab(t){tab=t;$$('.tabs button').forEach(x=>x.classList.toggle('on',x.dataset.t===t));['story','checks','diff','trades','src'].forEach(k=>{const el=$('#t-'+k);if(el)el.hidden=k!==t})}
+async function show(v){
+ if(!v)return; cur=v; history.replaceState(null,'','#'+v);
+ $$('.v').forEach(el=>el.classList.toggle('sel',el.dataset.v===v));
+ $('#main').innerHTML='<p class="muted"><span class="spin"></span> Replaying '+esc(v)+' over the full history…</p>';
+ let d; try{d=await j('/api/version/'+encodeURIComponent(v))}catch(e){$('#main').innerHTML='<p class="err">'+esc(e.message)+'</p>';return}
+ if(cur!==v)return;
+ const a=d.metrics_all,i=d.metrics_is,o=d.metrics_oos, cls=x=>x==null?'':(x>0?'ok':'no'), val=d.validation;
+ const good=val?.approved, passed=val?val.checks.filter(c=>c.passed).length:0;
+ const verdict=`<div class="verdict ${good?'good':''}"><b>${val?(good?'✅ Approved':'❌ Rejected'):'⏳ Not tested yet'}</b> — on the ${o.trades} trades it made in data the AI never saw, it ${o.expectancy_r>=0?'made':'lost'} <b>${Math.abs(o.expectancy_r).toFixed(3)}R per trade</b>.
+  <p>In money: if you risked ₹${RISK.toLocaleString('en-IN')} per trade, that is about <b>${rupee(o.expectancy_r*RISK)}</b> per trade, or <b>${rupee(o.total_r*RISK)}</b> over those ${o.trades} trades (after costs).
+  ${val?(good?' It passed every test.':` It passed ${passed} of ${val.checks.length} tests. Failed: ${val.failed.map(f=>(CHECKS[f]||[f])[0].toLowerCase()).join(', ')}.`):' Press ▶ Run & check to test it.'}</p></div>`;
+ const t=d.ticket||{}, h=t.hypothesis, dg=t.diagnosis, rv=t.review;
+ const story=h?`<div class="story">
+   <div class="s"><span class="ic">🔍</span><div><b>What the AI noticed in ${esc(d.parent)}</b><span>${esc(dg?.summary)}</span></div></div>
+   <div class="s"><span class="ic">💡</span><div><b>Its idea: ${esc(h.title)}</b><span>${esc(h.change)}</span></div></div>
+   <div class="s"><span class="ic">🧠</span><div><b>Why it thought this would help</b><span>${esc(h.rationale)}</span></div></div>
+   <div class="s"><span class="ic">⚠️</span><div><b>Risk of fooling itself (its own estimate)</b><span>${esc(h.overfit_risk)}</span></div></div>
+   <div class="s"><span class="ic">👀</span><div><b>Code reviewer</b><span>${rv?(rv.approved?'Approved: the code does this one change and uses no future prices.':'Objected: '+esc((rv.issues||[]).join('; '))):'–'}</span></div></div>
+   <div class="s"><span class="ic">${good?'✅':'❌'}</span><div><b>What the tests said</b><span>${val?(good?'Passed every test.':'Failed: '+val.failed.map(f=>(CHECKS[f]||[f])[0]).join(', ')+'. See the Tests tab.'):'Not tested.'}</span></div></div>
+   <div class="muted" style="font-size:12.5px">AI model: ${esc((t.models||[]).join(', '))}</div></div>`
+  :`<div class="story"><div class="s"><span class="ic">✍️</span><div><b>Hand-written starting strategy</b><span>${esc(GLOSS['Opening-range breakout'])} Stop-loss at the other side of the first-hour range, target at 2× the risk, at most one trade a day, and every open trade is closed at the end of the day.</span></div></div></div>`;
+ const checks=val?val.checks.map(c=>{const [nm,why]=CHECKS[c.name]||[c.name,''];return `<div class="check"><span class="m ${c.passed?'ok':'no'}">${c.passed?'✓':'✗'}</span><span class="nm">${esc(nm)}<small>${esc(c.name)}</small></span><span class="d">${esc(c.detail)}<span class="why">${esc(why)}</span></span></div>`}).join(''):'<p class="muted">Not tested yet.</p>';
+ const paperBtn=d.status==='approved'?`<button class="btn primary" data-a="paper_start">📝 Start paper trading</button>`:d.status==='paper'?`<button class="btn primary" data-a="paper_run">📝 Update paper results</button>`:'';
+ $('#main').innerHTML=`
+  <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><h3 style="margin:0;font-size:18px">${esc(v)}</h3><span class="pill ${esc(d.status)}">${esc(d.status)}</span>
+   <span class="muted" style="font-size:13px">${d.parent?'built from '+esc(d.parent):'starting strategy'}</span>
+   <span style="margin-left:auto;display:flex;gap:8px">${paperBtn}<button class="btn" data-a="check">▶ Run &amp; check this</button></span></div>
+  ${verdict}
+  <div class="cards">
+   ${card('Unseen data: avg per trade',sgn(o.expectancy_r,3)+'R',`${o.trades} trades · ${rupee(o.expectancy_r*RISK)}/trade`,cls(o.expectancy_r),'Out-of-sample')}
+   ${card('Studied data: avg per trade',sgn(i.expectancy_r,3)+'R',`${i.trades} trades`,cls(i.expectancy_r),'In-sample')}
+   ${card('Win rate',pct(a.win_rate),`profit factor ${fmt(a.profit_factor,2)}`,'','Win rate')}
+   ${card('Total over 3 years',sgn(a.total_r,1)+'R',rupee(a.total_r*RISK)+` at ₹${RISK}/trade`,cls(a.total_r),'R')}
+   ${card('Worst losing stretch',fmt(a.max_dd_r,1)+'R',`${a.longest_losing_streak} losses in a row max`,'','Drawdown')}
+  </div>
+  <div class="box" style="background:var(--bg);margin:0"><b style="font-size:13.5px">Running total of R</b> <span class="muted" style="font-size:12.5px">— going up = making money. Grey area = unseen data (the honest test).</span><canvas id="eq"></canvas></div>
+  <div class="tabs"><button data-t="story">The AI's story</button><button data-t="checks">Tests (${passed}/${val?val.checks.length:0})</button><button data-t="diff">Code change</button><button data-t="trades">Trades</button><button data-t="src">Full code</button></div>
+  <div id="t-story" style="padding-top:12px">${story}</div>
+  <div id="t-checks" style="padding-top:8px">${checks}</div>
+  <div id="t-diff" style="padding-top:12px">${d.diff?'<p class="muted" style="margin-top:0">Green lines were added by the AI, red lines removed.</p><pre>'+d.diff.split('\n').map(l=>{const c=l.startsWith('+')&&!l.startsWith('+++')?'add':l.startsWith('-')&&!l.startsWith('---')?'del':l.startsWith('@@')?'hunk':'';return c?`<span class="${c}">${esc(l)}</span>`:esc(l)}).join('\n')+'</pre>':'<p class="muted">The starting strategy has no parent to compare with.</p>'}</div>
+  <div id="t-trades" style="padding-top:12px"><p class="muted" style="margin-top:0">Latest ${d.trades.length} simulated trades, newest first. <abbr title="${esc(GLOSS['R'])}">R</abbr>: result in units of risk. Worst/Best: how far it went against / for you before closing.</p><div class="tablewrap"><table>
+   <tr><th>Entered</th><th>Direction</th><th>Entry</th><th>Exit</th><th>Why it closed</th><th>Result (R)</th><th>≈ ₹ at ₹${RISK} risk</th><th>Worst R</th><th>Best R</th></tr>
+   ${d.trades.map(r=>`<tr><td>${esc(r.entry_time)}</td><td>${r.direction==='long'||r.direction>0?'📈 buy':'📉 sell'}</td><td>${fmt(r.entry_price,1)}</td><td>${fmt(r.exit_price,1)}</td><td>${{stop:'stop-loss hit',target:'target hit 🎯',eod:'end of day'}[r.exit_reason]||esc(r.exit_reason)}</td><td class="${cls(r.r)}">${sgn(r.r)}</td><td class="${cls(r.r)}">${rupee(r.r*RISK)}</td><td>${fmt(r.mae_r,2)}</td><td>${fmt(r.mfe_r,2)}</td></tr>`).join('')}
+  </table></div></div>
+  <div id="t-src" style="padding-top:12px"><pre>${esc(d.source)}</pre></div>`;
+ $$('.tabs button').forEach(b=>b.onclick=()=>setTab(b.dataset.t)); setTab(tab);
+ if(polling)busy(true);
+ drawCurve(d);
+}
+function drawCurve(d){
+ if(chart)chart.destroy(); if(!window.Chart){$('#eq').outerHTML='<p class="muted">Chart library could not load (are you offline?).</p>';return}
+ const css=getComputedStyle(document.documentElement), ink=css.getPropertyValue('--muted'), line=css.getPropertyValue('--line'), acc=css.getPropertyValue('--accent');
+ const labels=d.curve.map(p=>p.t), split=labels.findIndex(t=>t.slice(0,10)>d.is_end);
+ const shade={id:'shade',beforeDraw(c){if(split<0)return;const x=c.scales.x.getPixelForValue(split),{top,bottom,right}=c.chartArea;
+  c.ctx.save();c.ctx.fillStyle=css.getPropertyValue('--chip');c.ctx.fillRect(x,top,right-x,bottom-top);c.ctx.fillStyle=ink;c.ctx.font='11px system-ui';c.ctx.fillText('unseen by AI →',x+6,top+12);
+  const y0=c.scales.y.getPixelForValue(0);c.ctx.strokeStyle=ink;c.ctx.setLineDash([3,3]);c.ctx.beginPath();c.ctx.moveTo(c.chartArea.left,y0);c.ctx.lineTo(right,y0);c.ctx.stroke();c.ctx.restore()}};
+ chart=new Chart($('#eq'),{type:'line',data:{labels,datasets:[{data:d.curve.map(p=>p.r),borderColor:acc,borderWidth:1.7,pointRadius:0,tension:0}]},
+  options:{animation:false,plugins:{legend:{display:false},tooltip:{mode:'index',intersect:false,callbacks:{label:c=>`${c.parsed.y.toFixed(2)} R  (${rupee(c.parsed.y*RISK)})`}}},
+   scales:{x:{ticks:{color:ink,maxTicksLimit:8,callback:function(v){return this.getLabelForValue(v).slice(0,7)}},grid:{display:false}},y:{ticks:{color:ink,callback:v=>v+'R'},grid:{color:line}}}},plugins:[shade]});
+}
+
+$('#gl').innerHTML=Object.entries(GLOSS).map(([k,v])=>`<div><b>${esc(k)}</b><span>${esc(v)}</span></div>`).join('');
+(async()=>{
+ try{await refresh()}catch(e){$('#main').innerHTML='<p class="err">'+esc(e.message)+'</p>';return}
+ const want=location.hash.slice(1); show(VS.some(v=>v.version===want)?want:VS[VS.length-1]?.version);
+ const s=await j('/api/job'); if(s.running){job=s;$('#run').classList.add('show');$('#runtitle').textContent=JOBS[s.action];poll()}
+})();
+</script></body></html>
